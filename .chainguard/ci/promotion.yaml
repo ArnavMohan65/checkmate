@@ -49,14 +49,18 @@ checks:
         /\bprocess\.env\.([A-Za-z_]\w*)/g,
         /\bprocess\.env\[\s*["'`]([A-Za-z_]\w*)["'`]\s*\]/g,
         /\bimport\.meta\.env\.([A-Za-z_]\w*)/g,
-        /\bos\.environ\[\s*["']([A-Za-z_]\w*)["']\s*\]/g,
-        /\bos\.(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']/g,
+        /\bBun\.env\.([A-Za-z_]\w*)/g,
+        /\bDeno\.env\.get\(\s*["'`]([A-Za-z_]\w*)["'`]/g,
+        /\benviron\[\s*["']([A-Za-z_]\w*)["']\s*\]/g,
+        /\b(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']/g,
       ];
+      // const { STRIPE_KEY, DB_TOKEN: token } = process.env
+      const ENV_DESTRUCTURE = /\{([^{}]*)\}\s*=\s*(?:process|Bun|import\.meta)\.env\b(?!\.)/g;
 
       const JS_COMMANDS =
-        /(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)["'](?:node:)?child_process["']|(?<![.\w$])eval\(|\bnew Function\(/;
+        /(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)["'](?:(?:node:)?child_process|execa|cross-spawn|shelljs|node-pty|zx)["']|\bBun\.spawn(?:Sync)?\(|\bDeno\.Command\(|(?<![.\w$])eval\(|\bnew Function\(/;
       const PY_COMMANDS =
-        /\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput)\b|\bfrom\s+subprocess\s+import\b|\bos\.(?:system|popen)\(|\basyncio\.create_subprocess_(?:exec|shell)\(|(?<![.\w])(?:eval|exec)\((?!\))/;
+        /\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput)\b|\b(?:from|import)\s+subprocess\b|\bos\.(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)\(|\basyncio\.create_subprocess_(?:exec|shell)\(|(?<![.\w])(?:eval|exec)\((?!\))/;
 
       const KINDS = {
         network: "can contact a new host",
@@ -96,46 +100,41 @@ checks:
               if (!HARMLESS_HOST.test(host.toLowerCase())) found.push({ kind: "network", name: host.toLowerCase(), line });
             }
           }
-          for (const pattern of ENV_READS) {
-            for (const [, name] of code.matchAll(pattern)) {
-              if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
-            }
+          for (const name of envNames(code)) {
+            if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
           }
           if (commands.test(code)) found.push({ kind: "commands", name: path, line });
         });
         return unique(found);
       }
 
+      function envNames(code) {
+        const names = ENV_READS.flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1]));
+        for (const [, list] of code.matchAll(ENV_DESTRUCTURE)) {
+          for (const entry of list.split(",")) {
+            const name = /^\s*([A-Za-z_]\w*)/.exec(entry);
+            if (name) names.push(name[1]);
+          }
+        }
+        return names;
+      }
+
+      // Each pattern matches a whole comment or a whole string. Matching strings too is what stops a
+      // comment marker inside a string from hiding the code after it.
+      const PY_TOKENS = /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g;
+      // A slash starts a regular expression only where a value can start, such as after = or (.
+      const JS_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<=(?:^|[=(,:[!&|?{};\n]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
+
       // Blanks out comments and Python docstrings, and keeps the line numbers the same.
       function codeLines(path, text) {
-        const python = PYTHON.test(path);
-        let closing = null;
-        return text.split("\n").map((line) => {
-          if (closing) {
-            const end = line.indexOf(closing);
-            if (end === -1) return "";
-            line = line.slice(end + closing.length);
-            closing = null;
-          }
-          const trimmed = line.trim();
-          if (python) {
-            if (trimmed.startsWith("#")) return "";
-            const docstring = /^[rRuUbB]?("""|''')/.exec(trimmed);
-            if (docstring) {
-              if (!trimmed.slice(docstring[0].length).includes(docstring[1])) closing = docstring[1];
-              return "";
-            }
-            return line.replace(/\s#\s.*$/, "");
-          }
-          if (trimmed.startsWith("//")) return "";
-          if (trimmed.startsWith("/*")) {
-            const end = trimmed.indexOf("*/");
-            if (end !== -1) return trimmed.slice(end + 2);
-            closing = "*/";
-            return "";
-          }
-          return line.replace(/\s\/\/\s.*$/, "");
-        });
+        const blank = (token) => token.replace(/[^\n]/g, " ");
+        const code = PYTHON.test(path)
+          ? text.replace(PY_TOKENS, (token, triple, offset) => {
+              const startsLine = /(?:^|\n)[ \t]*[rRuUbB]?$/.test(text.slice(Math.max(0, offset - 200), offset));
+              return token[0] === "#" || (triple && startsLine) ? blank(token) : token;
+            })
+          : text.replace(JS_TOKENS, (token) => (/^\/[/*]/.test(token) ? blank(token) : token));
+        return code.split("\n");
       }
 
       function findInPackageJson(path, text) {

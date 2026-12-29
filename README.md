@@ -44,7 +44,7 @@ An agent can add that line too. The point is that it can't stay silent about it.
 
 ## What it can't do
 
-- It reads text and doesn't run your code. Code that hides what it does, such as a web address built from pieces, gets past it.
+- It reads text and doesn't run your code. Code that hides what it does, such as a web address built from pieces or a secret whose name is worked out at run time, gets past it.
 - It skips tests, docs, examples and vendored code.
 - It doesn't look inside the packages you install.
 - A pull request can edit the Check itself. Protect `.chainguard/` with `CODEOWNERS`.

@@ -21,11 +21,37 @@ test("ignores comments and docstrings, and keeps line numbers right after them",
   assert.deepEqual(found("a.py", '"""See https://one.dev\nos.system("x")\n"""\n# https://two.dev\nget("https://three.dev")'), ["network three.dev @5"]);
 });
 
+test("a multi-line string or comment never hides the code after it", () => {
+  assert.deepEqual(found("a.py", 'SQL = """\nselect 1\n"""\nos.system(x)'), ["commands a.py @4"]);
+  assert.deepEqual(found("a.py", "Q = '\"\"\"'\nos.system(x)\n"), ["commands a.py @2"]);
+  assert.deepEqual(found("a.js", "const glob = `\n/*`;\neval(x);"), ["commands a.js @3"]);
+  assert.deepEqual(found("a.js", "const tick = /`/;\nfetch(`https://one.dev/x`);"), ["network one.dev @2"]);
+  assert.deepEqual(found("a.js", "const q = /[\"'`]/g;\n// process.env.A_KEY\nconst r = [/`/, /[/`]x/];\n// eval(x)\nconst half = a / b; // `"), []);
+  assert.deepEqual(found("a.js", "const half = a / b;\neval(x);\nconst c = d / e;"), ["commands a.js @2"]);
+  assert.deepEqual(found("a.js", "f(); /* https://one.dev */ // https://two.dev"), []);
+});
+
 test("finds secrets however they are read, and ignores ordinary settings", () => {
   const js = 'process.env.STRIPE_KEY;\nprocess.env["DB_PASSWORD"];\nprocess.env.PORT;\nprocess.env.NEXT_PUBLIC_API_KEY;\nprocess.env.KEYBOARD;';
   assert.deepEqual(found("a.js", js), ["secret STRIPE_KEY @1", "secret DB_PASSWORD @2"]);
   const py = 'os.environ["API_TOKEN"]\nos.environ.get("MY_SECRET")\nos.getenv("SENTRY_DSN")\nos.getenv("DEBUG")';
   assert.deepEqual(found("a.py", py), ["secret API_TOKEN @1", "secret MY_SECRET @2", "secret SENTRY_DSN @3"]);
+});
+
+test("finds secrets read through aliases, destructuring, Deno and Bun", () => {
+  const py = 'from os import environ, getenv\nenviron["A_KEY"]\ngetenv("B_KEY")\n_os.environ.get("C_KEY")';
+  assert.deepEqual(found("a.py", py), ["secret A_KEY @2", "secret B_KEY @3", "secret C_KEY @4"]);
+  const js = 'const { PORT, STRIPE_KEY, DB_TOKEN: token = "" } = process.env;\nDeno.env.get("D_KEY");\nBun.env.E_KEY;';
+  assert.deepEqual(found("a.ts", js), ["secret STRIPE_KEY @1", "secret DB_TOKEN @1", "secret D_KEY @2", "secret E_KEY @3"]);
+});
+
+test("finds other ways to run commands", () => {
+  for (const line of ['import { execa } from "execa"', 'require("cross-spawn")', "Bun.spawn(cmd)", "new Deno.Command(cmd)"]) {
+    assert.deepEqual(found("a.ts", line), ["commands a.ts @1"], line);
+  }
+  for (const line of ["import subprocess as sp", "os.execvp(cmd, args)", "os.spawnl(mode, cmd)"]) {
+    assert.deepEqual(found("a.py", line), ["commands a.py @1"], line);
+  }
 });
 
 test("finds code that runs commands, and ignores lookalikes", () => {

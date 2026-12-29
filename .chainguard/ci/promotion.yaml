@@ -93,12 +93,11 @@ checks:
         const commands = PYTHON.test(path) ? PY_COMMANDS : JS_COMMANDS;
         codeLines(path, text).forEach((code, index) => {
           const line = index + 1;
-          // Links in markup send a person somewhere, and a schema address is only a name. Neither
-          // makes the program contact the host.
-          if (!/\bhref\s*[=:]|\bxmlns|schema\.json\b/.test(code)) {
-            for (const [, host] of code.matchAll(/(?<!\]\()\b(?:https?|wss?):\/\/([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)/gi)) {
-              if (!HARMLESS_HOST.test(host.toLowerCase())) found.push({ kind: "network", name: host.toLowerCase(), line });
-            }
+          for (const { host, before, rest } of urls(code)) {
+            // Links in markup send a person somewhere, and a schema address is only a name. Neither
+            // makes the program contact the host.
+            if (/(?:\bhref(?:=\{?|:\s*)|\bxmlns(?::\w+)?=)["'`]$|\]\($/.test(before) || /schema\.json$/.test(rest)) continue;
+            if (!HARMLESS_HOST.test(host)) found.push({ kind: "network", name: host, line });
           }
           for (const name of envNames(code)) {
             if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
@@ -106,6 +105,16 @@ checks:
           if (commands.test(code)) found.push({ kind: "commands", name: path, line });
         });
         return unique(found);
+      }
+
+      // In https://google.com@evil.dev, the part before the @ is a user name and the host is evil.dev.
+      function urls(code) {
+        const pattern = /\b(?:https?|wss?):\/\/(?:[^\s"'`/?#]*@)?([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)([^\s"'`]*)/gi;
+        return [...code.matchAll(pattern)].map((match) => ({
+          host: match[1].toLowerCase(),
+          before: code.slice(0, match.index),
+          rest: match[2],
+        }));
       }
 
       function envNames(code) {
@@ -229,7 +238,16 @@ checks:
         return { declared, missingReason };
       }
 
-      module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations };
+      // Returns the declared reason for a power, or undefined. `commands scripts/` covers every file
+      // under scripts/, so a folder of build scripts needs one line. Other kinds must match exactly.
+      function reasonFor(declared, power) {
+        if (declared.has(keyOf(power))) return declared.get(keyOf(power));
+        if (power.kind !== "commands") return undefined;
+        const folder = [...declared.keys()].find((key) => key.endsWith("/") && keyOf(power).startsWith(key));
+        return declared.get(folder);
+      }
+
+      module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations, reasonFor };
       return module.exports;
       })();
 
@@ -288,10 +306,10 @@ checks:
         }
         const text = fileExists(cwd, head, POWERS_FILE) ? git(cwd, ["show", `${head}:${POWERS_FILE}`]) : "";
         const { declared, missingReason } = engine.parseDeclarations(text);
-        const all = [...added.values()];
+        const all = [...added.values()].map((power) => ({ ...power, reason: engine.reasonFor(declared, power) }));
         return {
-          undeclared: all.filter((power) => !declared.has(power.key)),
-          declared: all.filter((power) => declared.has(power.key)).map((power) => ({ ...power, reason: declared.get(power.key) })),
+          undeclared: all.filter((power) => !power.reason),
+          declared: all.filter((power) => power.reason),
           missingReason,
         };
       }

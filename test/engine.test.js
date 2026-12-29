@@ -16,6 +16,18 @@ test("ignores local, reserved and linked hosts", () => {
   assert.deepEqual(found("a.js", "const SCHEMA = 'https://static.site.com/v1/card.schema.json';"), []);
 });
 
+test("reports the host that is really contacted", () => {
+  assert.deepEqual(found("a.js", 'fetch("https://google.com@evil.dev/x")'), ["network evil.dev @1"]);
+  assert.deepEqual(found("a.js", 'init("https://abc123@sentry.io/5")'), ["network sentry.io @1"]);
+  assert.deepEqual(found("a.js", "clone(`https://x:${token}@git.dev/a`)"), ["network git.dev @1"]);
+});
+
+test("a link or schema doesn't hide another host on the same line", () => {
+  assert.deepEqual(found("a.jsx", '<a href="https://news.site.com" onClick={() => fetch("https://evil.dev")}>'), ["network evil.dev @1"]);
+  assert.deepEqual(found("a.js", 'use("https://a.site.com/x.schema.json"); fetch("https://evil.dev");'), ["network evil.dev @1"]);
+  assert.deepEqual(found("a.js", 'const href = "https://evil.dev"; fetch(href);'), ["network evil.dev @1"]);
+});
+
 test("ignores comments and docstrings, and keeps line numbers right after them", () => {
   assert.deepEqual(found("a.js", "// https://one.dev\n/* https://two.dev\n https://three.dev */\nfetch('https://four.dev') // https://five.dev"), ["network four.dev @4"]);
   assert.deepEqual(found("a.py", '"""See https://one.dev\nos.system("x")\n"""\n# https://two.dev\nget("https://three.dev")'), ["network three.dev @5"]);

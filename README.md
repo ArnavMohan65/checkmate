@@ -38,6 +38,12 @@ network api.stripe.com # card payments
 secret STRIPE_KEY # card payments
 ```
 
+To cover commands in a whole folder, such as build scripts, name the folder with a slash at the end:
+
+```
+commands scripts/ # release tooling
+```
+
 The failure message gives you the exact line to add. Declared powers are listed in the Check's summary, so a reviewer sees each one and its reason.
 
 An agent can add that line too. The point is that it can't stay silent about it. If you want a person to approve every new power, add `.powers` and `.chainguard/` to your `CODEOWNERS` file and require code owner review.
@@ -45,9 +51,21 @@ An agent can add that line too. The point is that it can't stay silent about it.
 ## What it can't do
 
 - It reads text and doesn't run your code. Code that hides what it does, such as a web address built from pieces or a secret whose name is worked out at run time, gets past it.
+- It doesn't follow calls between files. If a new file runs commands through a helper you already have, only the helper was ever reported.
 - It skips tests, docs, examples and vendored code.
 - It doesn't look inside the packages you install.
 - A pull request can edit the Check itself. Protect `.chainguard/` with `CODEOWNERS`.
+
+## How often it speaks up
+
+We replayed 4,000 recent commits from 20 public JavaScript and Python repos. It flagged 14 of 2,000 commits in libraries and frameworks, and 60 of 2,000 in a second group, mostly apps. Most looked like real new powers. The false alarms were mostly web addresses that the code never contacts, such as links it shows to people.
+
+## Built before and during the hackathon
+
+This project was started before [Checkmate](https://www.wemakedevs.org/hackathons/checkmate), which runs January 28 to 31, 2027.
+
+- **Before:** the Check, its tests and this README.
+- **During:** to be filled in during the event.
 
 ## Work on it
 

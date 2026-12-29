@@ -1,0 +1,2 @@
+# New powers this project has been given, and why. The Promotion Check reads this file.
+commands src/run.js # runs git to compare a pull request with its base branch

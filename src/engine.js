@@ -216,4 +216,13 @@ function parseDeclarations(text) {
   return { declared, missingReason };
 }
 
-module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations };
+// Returns the declared reason for a power, or undefined. `commands scripts/` covers every file
+// under scripts/, so a folder of build scripts needs one line. Other kinds must match exactly.
+function reasonFor(declared, power) {
+  if (declared.has(keyOf(power))) return declared.get(keyOf(power));
+  if (power.kind !== "commands") return undefined;
+  const folder = [...declared.keys()].find((key) => key.endsWith("/") && keyOf(power).startsWith(key));
+  return declared.get(folder);
+}
+
+module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations, reasonFor };

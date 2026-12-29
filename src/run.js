@@ -57,10 +57,10 @@ function review({ cwd, base, head }) {
   }
   const text = fileExists(cwd, head, POWERS_FILE) ? git(cwd, ["show", `${head}:${POWERS_FILE}`]) : "";
   const { declared, missingReason } = engine.parseDeclarations(text);
-  const all = [...added.values()];
+  const all = [...added.values()].map((power) => ({ ...power, reason: engine.reasonFor(declared, power) }));
   return {
-    undeclared: all.filter((power) => !declared.has(power.key)),
-    declared: all.filter((power) => declared.has(power.key)).map((power) => ({ ...power, reason: declared.get(power.key) })),
+    undeclared: all.filter((power) => !power.reason),
+    declared: all.filter((power) => power.reason),
     missingReason,
   };
 }

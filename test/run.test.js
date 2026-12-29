@@ -60,6 +60,18 @@ test("ignores powers the project already has, including after a rename", (t) => 
   assert.deepEqual(keys(review({ cwd: repo.cwd, base, head }).undeclared), []);
 });
 
+test("one declaration can cover commands in a whole folder, but nothing wider", (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commit({ "app.js": "1;\n" });
+  const run = 'require("child_process");\n';
+  const files = { "scripts/a.js": run, "scripts/lib/b.js": run, "scripts-old/c.js": run, "src/d.js": 'fetch("https://api.stripe.com");\n' };
+  const head = repo.commit({ ...files, ".powers": "commands scripts/ # release tooling\nnetwork api. # no\ncommands / # no\n" });
+  const result = review({ cwd: repo.cwd, base, head });
+  assert.deepEqual(keys(result.declared), ["commands scripts/a.js", "commands scripts/lib/b.js"]);
+  assert.equal(result.declared[0].reason, "release tooling");
+  assert.deepEqual(keys(result.undeclared), ["commands scripts-old/c.js", "network api.stripe.com"]);
+});
+
 test("a declaration with no reason fails", (t) => {
   const repo = makeRepo(t);
   const base = repo.commit({ "app.js": "1;\n" });

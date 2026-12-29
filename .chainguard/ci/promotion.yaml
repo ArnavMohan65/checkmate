@@ -238,7 +238,16 @@ checks:
         return { declared, missingReason };
       }
 
-      module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations };
+      // Returns the declared reason for a power, or undefined. `commands scripts/` covers every file
+      // under scripts/, so a folder of build scripts needs one line. Other kinds must match exactly.
+      function reasonFor(declared, power) {
+        if (declared.has(keyOf(power))) return declared.get(keyOf(power));
+        if (power.kind !== "commands") return undefined;
+        const folder = [...declared.keys()].find((key) => key.endsWith("/") && keyOf(power).startsWith(key));
+        return declared.get(folder);
+      }
+
+      module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations, reasonFor };
       return module.exports;
       })();
 
@@ -297,10 +306,10 @@ checks:
         }
         const text = fileExists(cwd, head, POWERS_FILE) ? git(cwd, ["show", `${head}:${POWERS_FILE}`]) : "";
         const { declared, missingReason } = engine.parseDeclarations(text);
-        const all = [...added.values()];
+        const all = [...added.values()].map((power) => ({ ...power, reason: engine.reasonFor(declared, power) }));
         return {
-          undeclared: all.filter((power) => !declared.has(power.key)),
-          declared: all.filter((power) => declared.has(power.key)).map((power) => ({ ...power, reason: declared.get(power.key) })),
+          undeclared: all.filter((power) => !power.reason),
+          declared: all.filter((power) => power.reason),
           missingReason,
         };
       }

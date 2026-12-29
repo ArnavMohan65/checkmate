@@ -21,6 +21,14 @@ test("ignores comments and docstrings, and keeps line numbers right after them",
   assert.deepEqual(found("a.py", '"""See https://one.dev\nos.system("x")\n"""\n# https://two.dev\nget("https://three.dev")'), ["network three.dev @5"]);
 });
 
+test("a multi-line string or comment never hides the code after it", () => {
+  assert.deepEqual(found("a.py", 'SQL = """\nselect 1\n"""\nos.system(x)'), ["commands a.py @4"]);
+  assert.deepEqual(found("a.py", "Q = '\"\"\"'\nos.system(x)\n"), ["commands a.py @2"]);
+  assert.deepEqual(found("a.js", "const glob = `\n/*`;\neval(x);"), ["commands a.js @3"]);
+  assert.deepEqual(found("a.js", "const tick = /`/;\nfetch(`https://one.dev/x`);"), ["network one.dev @2"]);
+  assert.deepEqual(found("a.js", "f(); /* https://one.dev */ // https://two.dev"), []);
+});
+
 test("finds secrets however they are read, and ignores ordinary settings", () => {
   const js = 'process.env.STRIPE_KEY;\nprocess.env["DB_PASSWORD"];\nprocess.env.PORT;\nprocess.env.NEXT_PUBLIC_API_KEY;\nprocess.env.KEYBOARD;';
   assert.deepEqual(found("a.js", js), ["secret STRIPE_KEY @1", "secret DB_PASSWORD @2"]);

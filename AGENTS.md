@@ -60,9 +60,11 @@ Never commit with a failing test. Never delete, skip or loosen a test to get a p
 ## Commands
 
 ```bash
+npm test                     # run every test
+npm run build                # rebuild the Check after changing src/
 chainctl checks validate .   # check the config, works offline
 chainctl checks explain .    # show how Checks reads it
 chainctl checks failures .   # why the last run failed (needs login)
 ```
 
-Add the test command here when the first test lands.
+`.chainguard/ci/promotion.yaml` is generated from `src/`. Never edit it by hand.

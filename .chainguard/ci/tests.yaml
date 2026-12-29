@@ -1,0 +1,8 @@
+version: 1
+environment:
+  packages: [git, nodejs-22]
+checks:
+  unit:
+    description: Unit and end-to-end tests for the Promotion Check, run against throwaway git repos.
+    cmd: node --test
+    timeout: 5m

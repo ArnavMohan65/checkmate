@@ -1,0 +1,367 @@
+# Promotion: fails a pull request that quietly gives your project new powers.
+# Copy this file to .chainguard/ci/promotion.yaml. If your repo has a .chainguard/ci.yaml,
+# copy it to .chainguard/promotion.yaml instead. It needs no setup and no network access.
+#
+# Generated from src/ by `npm run build`. Don't edit it by hand.
+version: 1
+environment:
+  packages: [git, nodejs-22]
+checks:
+  promotion:
+    description: >-
+      Finds new hosts, secrets, commands, install scripts, CI permissions and coding agent
+      permissions that a pull request adds without declaring them in the .powers file.
+    timeout: 5m
+    shell: nodejs-22
+    script: |
+      (() => {
+      const module = { exports: {} };
+      // Compares a pull request with its base branch and reports the powers it adds.
+      const { execFileSync, spawnSync } = require("node:child_process");
+      const engine = (() => {
+      const module = { exports: {} };
+      // Finds the "powers" a file gives a project: hosts it contacts, secrets it reads,
+      // commands it runs, code that runs on install, and CI or agent permissions.
+      //
+      // This file only looks at text. It never touches git, the network or the disk, so the
+      // Check and the web page can share it.
+
+      const CODE = /\.(?:[cm]?[jt]sx?|py)$/;
+      const PYTHON = /\.py$/;
+      const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+      const MCP_CONFIG = /(?:^|\/)(?:\.mcp|mcp)\.json$/;
+      const CLAUDE_SETTINGS = /(?:^|\/)\.claude\/settings\.json$/;
+      const PACKAGE_JSON = /(?:^|\/)package\.json$/;
+
+      // Code in these places doesn't ship, so it can't give the project new powers.
+      const NOT_SHIPPED =
+        /(?:^|\/)(?:tests?|__tests__|__mocks__|specs?|e2e|fixtures?|testdata|examples?|docs?|docs_src|benchmarks?|node_modules|vendor|dist)\/|(?:^|\/)(?:test_[^/]*|conftest)\.py$|_test\.py$|[.-](?:test|spec|stories)\.[^/]+$|\.min\.js$|\.d\.ts$/i;
+
+      // Reserved, local and namespace hosts. Naming one of these never contacts a real service.
+      const HARMLESS_HOST =
+        /^(?:localhost|[\d.]+|(?:.*\.)?example\.(?:com|org|net)|.*\.(?:example|test|invalid|local|localhost|internal)|(?:www\.)?w3\.org|json-schema\.org|schemas?\..*)$/;
+
+      const SECRET_NAME = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIALS?|DSN)(?:_|$)/;
+      // Frameworks put variables with these prefixes in public browser code, so they aren't secrets.
+      const PUBLIC_NAME = /^(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|PUBLIC)_/;
+
+      const ENV_READS = [
+        /\bprocess\.env\.([A-Za-z_]\w*)/g,
+        /\bprocess\.env\[\s*["'`]([A-Za-z_]\w*)["'`]\s*\]/g,
+        /\bimport\.meta\.env\.([A-Za-z_]\w*)/g,
+        /\bos\.environ\[\s*["']([A-Za-z_]\w*)["']\s*\]/g,
+        /\bos\.(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']/g,
+      ];
+
+      const JS_COMMANDS =
+        /(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)["'](?:node:)?child_process["']|(?<![.\w$])eval\(|\bnew Function\(/;
+      const PY_COMMANDS =
+        /\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput)\b|\bfrom\s+subprocess\s+import\b|\bos\.(?:system|popen)\(|\basyncio\.create_subprocess_(?:exec|shell)\(|(?<![.\w])(?:eval|exec)\((?!\))/;
+
+      const KINDS = {
+        network: "can contact a new host",
+        secret: "reads a new secret",
+        commands: "can now run commands",
+        install: "runs code when someone installs the package",
+        ci: "gives CI new permissions",
+        agent: "gives coding agents new permissions",
+      };
+
+      function isScanned(path) {
+        if (WORKFLOW.test(path) || MCP_CONFIG.test(path) || CLAUDE_SETTINGS.test(path)) return true;
+        if (NOT_SHIPPED.test(path)) return false;
+        return PACKAGE_JSON.test(path) || CODE.test(path);
+      }
+
+      // Returns [{ kind, name, line }]. `name` identifies the power, so the same power found in
+      // two versions of a file has the same kind and name.
+      function findPowers(path, text) {
+        if (!isScanned(path)) return [];
+        if (WORKFLOW.test(path)) return findInWorkflow(text);
+        if (MCP_CONFIG.test(path)) return findInMcpConfig(path, text);
+        if (CLAUDE_SETTINGS.test(path)) return findInClaudeSettings(text);
+        if (PACKAGE_JSON.test(path)) return findInPackageJson(path, text);
+        return findInCode(path, text);
+      }
+
+      function findInCode(path, text) {
+        const found = [];
+        const commands = PYTHON.test(path) ? PY_COMMANDS : JS_COMMANDS;
+        codeLines(path, text).forEach((code, index) => {
+          const line = index + 1;
+          // Links in markup send a person somewhere, and a schema address is only a name. Neither
+          // makes the program contact the host.
+          if (!/\bhref\s*[=:]|\bxmlns|schema\.json\b/.test(code)) {
+            for (const [, host] of code.matchAll(/(?<!\]\()\b(?:https?|wss?):\/\/([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)/gi)) {
+              if (!HARMLESS_HOST.test(host.toLowerCase())) found.push({ kind: "network", name: host.toLowerCase(), line });
+            }
+          }
+          for (const pattern of ENV_READS) {
+            for (const [, name] of code.matchAll(pattern)) {
+              if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
+            }
+          }
+          if (commands.test(code)) found.push({ kind: "commands", name: path, line });
+        });
+        return unique(found);
+      }
+
+      // Blanks out comments and Python docstrings, and keeps the line numbers the same.
+      function codeLines(path, text) {
+        const python = PYTHON.test(path);
+        let closing = null;
+        return text.split("\n").map((line) => {
+          if (closing) {
+            const end = line.indexOf(closing);
+            if (end === -1) return "";
+            line = line.slice(end + closing.length);
+            closing = null;
+          }
+          const trimmed = line.trim();
+          if (python) {
+            if (trimmed.startsWith("#")) return "";
+            const docstring = /^[rRuUbB]?("""|''')/.exec(trimmed);
+            if (docstring) {
+              if (!trimmed.slice(docstring[0].length).includes(docstring[1])) closing = docstring[1];
+              return "";
+            }
+            return line.replace(/\s#\s.*$/, "");
+          }
+          if (trimmed.startsWith("//")) return "";
+          if (trimmed.startsWith("/*")) {
+            const end = trimmed.indexOf("*/");
+            if (end !== -1) return trimmed.slice(end + 2);
+            closing = "*/";
+            return "";
+          }
+          return line.replace(/\s\/\/\s.*$/, "");
+        });
+      }
+
+      function findInPackageJson(path, text) {
+        const scripts = parseJson(text)?.scripts;
+        return ["preinstall", "install", "postinstall"]
+          .filter((hook) => typeof scripts?.[hook] === "string")
+          .map((hook) => ({ kind: "install", name: `${path} ${hook}: ${scripts[hook]}`, line: lineOf(text, `"${hook}"`) }));
+      }
+
+      function findInWorkflow(text) {
+        const found = [];
+        text.split("\n").forEach((raw, index) => {
+          const code = raw.replace(/(?:^|\s)#.*$/, "");
+          const line = index + 1;
+          if (/\bpull_request_target\b/.test(code)) found.push({ kind: "ci", name: "pull_request_target", line });
+          if (/^\s*permissions:\s*write-all\b/.test(code)) found.push({ kind: "ci", name: "write-all", line });
+          const scope = /^\s*([a-z-]+):\s*["']?write["']?\s*$/.exec(code);
+          if (scope) found.push({ kind: "ci", name: `${scope[1]}: write`, line });
+          for (const [, name] of code.matchAll(/\bsecrets\.([A-Za-z_]\w*)/g)) {
+            if (name !== "GITHUB_TOKEN") found.push({ kind: "secret", name, line });
+          }
+        });
+        return unique(found);
+      }
+
+      function findInMcpConfig(path, text) {
+        const config = parseJson(text);
+        return Object.keys(config?.mcpServers ?? config?.servers ?? {}).map((server) => ({
+          kind: "agent",
+          name: `MCP server ${server}`,
+          line: lineOf(text, JSON.stringify(server)),
+        }));
+      }
+
+      function findInClaudeSettings(text) {
+        const settings = parseJson(text);
+        const found = [];
+        const add = (name, needle) => found.push({ kind: "agent", name, line: lineOf(text, JSON.stringify(needle)) });
+        for (const rule of asList(settings?.permissions?.allow)) add(`allow ${rule}`, rule);
+        if (settings?.permissions?.defaultMode === "bypassPermissions") add("bypassPermissions", "bypassPermissions");
+        if (settings?.enableAllProjectMcpServers === true) add("enable all MCP servers", "enableAllProjectMcpServers");
+        for (const event of Object.keys(settings?.hooks ?? {})) {
+          for (const group of asList(settings.hooks[event])) {
+            for (const hook of asList(group?.hooks)) {
+              if (typeof hook?.command === "string") add(`${event} hook: ${hook.command}`, hook.command);
+            }
+          }
+        }
+        return found;
+      }
+
+      // Broken JSON gives nobody new powers, because the tool that reads it fails first.
+      function parseJson(text) {
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      }
+
+      function asList(value) {
+        return Array.isArray(value) ? value : [];
+      }
+
+      function lineOf(text, needle) {
+        const index = text.indexOf(needle);
+        return index === -1 ? 1 : text.slice(0, index).split("\n").length;
+      }
+
+      function keyOf(power) {
+        return `${power.kind} ${power.name}`.replace(/\s+/g, " ").trim();
+      }
+
+      function unique(powers) {
+        const seen = new Set();
+        return powers.filter((power) => !seen.has(keyOf(power)) && seen.add(keyOf(power)));
+      }
+
+      // Reads the .powers file. Each line is `KIND NAME # reason`, and the reason is required.
+      function parseDeclarations(text) {
+        const declared = new Map();
+        const missingReason = [];
+        text.split("\n").forEach((raw, index) => {
+          const line = raw.trim();
+          if (!line || line.startsWith("#")) return;
+          // Split at the last " # ", because a command can contain one too.
+          const at = line.lastIndexOf(" # ");
+          const reason = at === -1 ? "" : line.slice(at + 3).trim();
+          if (reason) declared.set(line.slice(0, at).replace(/\s+/g, " ").trim(), reason);
+          else missingReason.push({ line: index + 1, text: line });
+        });
+        return { declared, missingReason };
+      }
+
+      module.exports = { KINDS, findPowers, isScanned, keyOf, parseDeclarations };
+      return module.exports;
+      })();
+
+      const POWERS_FILE = ".powers";
+      const MAX_ANNOTATIONS = 50;
+
+      function git(cwd, args) {
+        return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+      }
+
+      // Lists changed files as { path, basePath }. basePath is null for a new file.
+      function changedFiles(cwd, base, head) {
+        const fields = git(cwd, ["diff", "--name-status", "-z", "-M", base, head]).split("\0");
+        const files = [];
+        for (let i = 0; fields[i]; ) {
+          const status = fields[i][0];
+          if (status === "R" || status === "C") {
+            files.push({ path: fields[i + 2], basePath: fields[i + 1] });
+            i += 3;
+          } else {
+            if (status !== "D") files.push({ path: fields[i + 1], basePath: status === "A" ? null : fields[i + 1] });
+            i += 2;
+          }
+        }
+        return files;
+      }
+
+      function fileExists(cwd, revision, path) {
+        return git(cwd, ["ls-tree", "-z", "--name-only", revision, "--", `:(literal)${path}`]) !== "";
+      }
+
+      // A host or secret that the base branch already uses somewhere isn't a new power.
+      function usedInBase(cwd, base, name) {
+        const args = ["grep", "-qwF", "-e", name, base, "--", ".", ":(exclude)*.md", ":(exclude)*.rst"];
+        const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+        if (result.status === 0) return true;
+        if (result.status === 1) return false;
+        throw new Error(`git grep failed: ${result.stderr || result.error}`);
+      }
+
+      function review({ cwd, base, head }) {
+        const added = new Map();
+        for (const { path, basePath } of changedFiles(cwd, base, head)) {
+          if (!engine.isScanned(path)) continue;
+          const powers = engine.findPowers(path, git(cwd, ["show", `${head}:${path}`]));
+          if (powers.length === 0) continue;
+          const before = basePath ? engine.findPowers(basePath, git(cwd, ["show", `${base}:${basePath}`])) : [];
+          // A moved file keeps its powers, even though the ones named after its path look new.
+          const known = new Set(before.map((power) => engine.keyOf(power).replaceAll(basePath, path)));
+          for (const power of powers) {
+            const key = engine.keyOf(power);
+            if (known.has(key) || added.has(key)) continue;
+            if (["network", "secret"].includes(power.kind) && usedInBase(cwd, base, power.name)) continue;
+            added.set(key, { ...power, path, key });
+          }
+        }
+        const text = fileExists(cwd, head, POWERS_FILE) ? git(cwd, ["show", `${head}:${POWERS_FILE}`]) : "";
+        const { declared, missingReason } = engine.parseDeclarations(text);
+        const all = [...added.values()];
+        return {
+          undeclared: all.filter((power) => !declared.has(power.key)),
+          declared: all.filter((power) => declared.has(power.key)).map((power) => ({ ...power, reason: declared.get(power.key) })),
+          missingReason,
+        };
+      }
+
+      // Text from the pull request is untrusted. These stop it from starting a new line, which is
+      // the only way to forge an annotation or end the summary early.
+      const oneLine = (text) => String(text).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ");
+      const message = (text) => oneLine(text).replace(/%/g, "%25");
+      const property = (text) => message(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
+      const code = (text) => "`" + oneLine(text).replace(/`/g, "'").slice(0, 200) + "`";
+
+      function report({ undeclared, declared, missingReason }) {
+        const problems = [
+          ...undeclared.map((power) => ({
+            path: power.path,
+            line: power.line,
+            title: `New power: ${power.kind}`,
+            text: `This change ${engine.KINDS[power.kind]}: ${power.name}. If you don't need it, remove it. If you do, add this line to ${POWERS_FILE} and say why: ${power.key} # your reason`,
+          })),
+          ...missingReason.map((entry) => ({
+            path: POWERS_FILE,
+            line: entry.line,
+            title: "Missing reason",
+            text: `Say why the project needs this power: ${entry.text} # your reason`,
+          })),
+        ];
+        const out = [];
+        if (problems.length > MAX_ANNOTATIONS) {
+          out.push(`All ${problems.length} problems:`);
+          for (const p of problems) out.push(oneLine(`  ${p.path}:${p.line} ${p.text}`));
+        }
+        for (const p of problems.slice(0, MAX_ANNOTATIONS)) {
+          out.push(`::error file=${property(p.path)},line=${p.line},title=${property(p.title)}::${message(p.text)}`);
+        }
+        if (problems.length === 0 && declared.length === 0) {
+          out.push("Promotion: this pull request adds no new powers.");
+          return { output: out.join("\n"), failed: false };
+        }
+        out.push("::sandbox-summary::");
+        if (undeclared.length > 0) {
+          out.push(`### This pull request adds ${undeclared.length} undeclared power(s)`, "");
+          for (const p of undeclared.slice(0, MAX_ANNOTATIONS)) out.push(`- ${code(`${p.path}:${p.line}`)} ${engine.KINDS[p.kind]}: ${code(p.name)}`);
+          if (undeclared.length > MAX_ANNOTATIONS) out.push(`- The first ${MAX_ANNOTATIONS} are shown. The full list is in the log.`);
+          out.push("", `Remove what you don't need. Declare the rest in ${code(POWERS_FILE)}, one per line, with a reason:`, "", "```");
+          for (const p of undeclared.slice(0, MAX_ANNOTATIONS)) out.push(oneLine(`${p.key} # your reason`).replace(/`/g, "'"));
+          out.push("```");
+        }
+        if (missingReason.length > 0) out.push("", `${missingReason.length} line(s) in ${code(POWERS_FILE)} need a reason after ${code("#")}.`);
+        if (declared.length > 0) {
+          out.push("", `### Declared powers to review: ${declared.length}`, "");
+          for (const p of declared.slice(0, MAX_ANNOTATIONS)) out.push(`- ${code(p.key)} at ${code(`${p.path}:${p.line}`)}. Reason: ${code(p.reason)}`);
+        }
+        out.push("::end-sandbox-summary::");
+        return { output: out.join("\n"), failed: problems.length > 0 };
+      }
+
+      function main() {
+        try {
+          const base = process.env.CHAINGUARD_BASE_REVISION;
+          if (!base) throw new Error("CHAINGUARD_BASE_REVISION isn't set, so there is nothing to compare with");
+          const { output, failed } = report(review({ cwd: process.cwd(), base, head: "HEAD" }));
+          console.log(output);
+          process.exitCode = failed ? 1 : 0;
+        } catch (error) {
+          console.log(oneLine(`Promotion could not finish, so it can't say this is safe: ${error.stderr || error.message}`));
+          process.exitCode = 2;
+        }
+      }
+
+      module.exports = { main, report, review };
+      return module.exports;
+      })().main();

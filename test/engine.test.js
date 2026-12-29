@@ -36,6 +36,22 @@ test("finds secrets however they are read, and ignores ordinary settings", () =>
   assert.deepEqual(found("a.py", py), ["secret API_TOKEN @1", "secret MY_SECRET @2", "secret SENTRY_DSN @3"]);
 });
 
+test("finds secrets read through aliases, destructuring, Deno and Bun", () => {
+  const py = 'from os import environ, getenv\nenviron["A_KEY"]\ngetenv("B_KEY")\n_os.environ.get("C_KEY")';
+  assert.deepEqual(found("a.py", py), ["secret A_KEY @2", "secret B_KEY @3", "secret C_KEY @4"]);
+  const js = 'const { PORT, STRIPE_KEY, DB_TOKEN: token = "" } = process.env;\nDeno.env.get("D_KEY");\nBun.env.E_KEY;';
+  assert.deepEqual(found("a.ts", js), ["secret STRIPE_KEY @1", "secret DB_TOKEN @1", "secret D_KEY @2", "secret E_KEY @3"]);
+});
+
+test("finds other ways to run commands", () => {
+  for (const line of ['import { execa } from "execa"', 'require("cross-spawn")', "Bun.spawn(cmd)", "new Deno.Command(cmd)"]) {
+    assert.deepEqual(found("a.ts", line), ["commands a.ts @1"], line);
+  }
+  for (const line of ["import subprocess as sp", "os.execvp(cmd, args)", "os.spawnl(mode, cmd)"]) {
+    assert.deepEqual(found("a.py", line), ["commands a.py @1"], line);
+  }
+});
+
 test("finds code that runs commands, and ignores lookalikes", () => {
   for (const line of ['require("child_process")', 'import { exec } from "node:child_process"', "eval(input)", "new Function(code)"]) {
     assert.deepEqual(found("a.js", line), ["commands a.js @1"], line);

@@ -27,14 +27,18 @@ const ENV_READS = [
   /\bprocess\.env\.([A-Za-z_]\w*)/g,
   /\bprocess\.env\[\s*["'`]([A-Za-z_]\w*)["'`]\s*\]/g,
   /\bimport\.meta\.env\.([A-Za-z_]\w*)/g,
-  /\bos\.environ\[\s*["']([A-Za-z_]\w*)["']\s*\]/g,
-  /\bos\.(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']/g,
+  /\bBun\.env\.([A-Za-z_]\w*)/g,
+  /\bDeno\.env\.get\(\s*["'`]([A-Za-z_]\w*)["'`]/g,
+  /\benviron\[\s*["']([A-Za-z_]\w*)["']\s*\]/g,
+  /\b(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']/g,
 ];
+// const { STRIPE_KEY, DB_TOKEN: token } = process.env
+const ENV_DESTRUCTURE = /\{([^{}]*)\}\s*=\s*(?:process|Bun|import\.meta)\.env\b(?!\.)/g;
 
 const JS_COMMANDS =
-  /(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)["'](?:node:)?child_process["']|(?<![.\w$])eval\(|\bnew Function\(/;
+  /(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)["'](?:(?:node:)?child_process|execa|cross-spawn|shelljs|node-pty|zx)["']|\bBun\.spawn(?:Sync)?\(|\bDeno\.Command\(|(?<![.\w$])eval\(|\bnew Function\(/;
 const PY_COMMANDS =
-  /\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput)\b|\bfrom\s+subprocess\s+import\b|\bos\.(?:system|popen)\(|\basyncio\.create_subprocess_(?:exec|shell)\(|(?<![.\w])(?:eval|exec)\((?!\))/;
+  /\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput)\b|\b(?:from|import)\s+subprocess\b|\bos\.(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)\(|\basyncio\.create_subprocess_(?:exec|shell)\(|(?<![.\w])(?:eval|exec)\((?!\))/;
 
 const KINDS = {
   network: "can contact a new host",
@@ -74,14 +78,23 @@ function findInCode(path, text) {
         if (!HARMLESS_HOST.test(host.toLowerCase())) found.push({ kind: "network", name: host.toLowerCase(), line });
       }
     }
-    for (const pattern of ENV_READS) {
-      for (const [, name] of code.matchAll(pattern)) {
-        if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
-      }
+    for (const name of envNames(code)) {
+      if (SECRET_NAME.test(name.toUpperCase()) && !PUBLIC_NAME.test(name)) found.push({ kind: "secret", name, line });
     }
     if (commands.test(code)) found.push({ kind: "commands", name: path, line });
   });
   return unique(found);
+}
+
+function envNames(code) {
+  const names = ENV_READS.flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1]));
+  for (const [, list] of code.matchAll(ENV_DESTRUCTURE)) {
+    for (const entry of list.split(",")) {
+      const name = /^\s*([A-Za-z_]\w*)/.exec(entry);
+      if (name) names.push(name[1]);
+    }
+  }
+  return names;
 }
 
 // Each pattern matches a whole comment or a whole string. Matching strings too is what stops a

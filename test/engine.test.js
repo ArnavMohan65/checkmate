@@ -26,6 +26,8 @@ test("a multi-line string or comment never hides the code after it", () => {
   assert.deepEqual(found("a.py", "Q = '\"\"\"'\nos.system(x)\n"), ["commands a.py @2"]);
   assert.deepEqual(found("a.js", "const glob = `\n/*`;\neval(x);"), ["commands a.js @3"]);
   assert.deepEqual(found("a.js", "const tick = /`/;\nfetch(`https://one.dev/x`);"), ["network one.dev @2"]);
+  assert.deepEqual(found("a.js", "const q = /[\"'`]/g;\n// process.env.A_KEY\nconst r = [/`/, /[/`]x/];\n// eval(x)\nconst half = a / b; // `"), []);
+  assert.deepEqual(found("a.js", "const half = a / b;\neval(x);\nconst c = d / e;"), ["commands a.js @2"]);
   assert.deepEqual(found("a.js", "f(); /* https://one.dev */ // https://two.dev"), []);
 });
 

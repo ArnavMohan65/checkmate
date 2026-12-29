@@ -100,7 +100,8 @@ function envNames(code) {
 // Each pattern matches a whole comment or a whole string. Matching strings too is what stops a
 // comment marker inside a string from hiding the code after it.
 const PY_TOKENS = /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g;
-const JS_TOKENS = /(?<![:\\])\/\/[^\n]*|(?<!\\)\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
+// A slash starts a regular expression only where a value can start, such as after = or (.
+const JS_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<=(?:^|[=(,:[!&|?{};\n]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
 
 // Blanks out comments and Python docstrings, and keeps the line numbers the same.
 function codeLines(path, text) {
@@ -110,7 +111,7 @@ function codeLines(path, text) {
         const startsLine = /(?:^|\n)[ \t]*[rRuUbB]?$/.test(text.slice(Math.max(0, offset - 200), offset));
         return token[0] === "#" || (triple && startsLine) ? blank(token) : token;
       })
-    : text.replace(JS_TOKENS, (token) => (token[0] === "/" ? blank(token) : token));
+    : text.replace(JS_TOKENS, (token) => (/^\/[/*]/.test(token) ? blank(token) : token));
   return code.split("\n");
 }
 
